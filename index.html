@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PULSE</title>
+<style>
+*{margin:0;padding:0}
+html,body{width:100%;height:100%;background:#080810;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="g"></canvas>
+<script>
+'use strict';
+
+// ============ SETUP ============
+const C=document.getElementById('g'),X=C.getContext('2d');
+let W,H;
+function resize(){W=C.width=innerWidth;H=C.height=innerHeight}
+resize();addEventListener('resize',resize);
+
+// ============ UTILS ============
+const rng=(a,b)=>Math.random()*(b-a)+a;
+const dst=(x1,y1,x2,y2)=>Math.hypot(x1-x2,y1-y2);
+const clp=(v,a,b)=>v<a?a:v>b?b:v;
+const TAU=Math.PI*2;
+const pw=(base,exp)=>Math.pow(base,exp);
+
+// ============ STARS ============
+const stars=[];
+for(let i=0;i<80;i++)stars.push({x:Math.random(),y:Math.random(),s:rng(0.5,1.5),b:rng(0.08,0.25)});
+
+// ============ STATE ============
+const MENU=0,PLAY=1,DEAD=2;
+let state=MENU,score=0,best=+localStorage.getItem('pulse_best')||0;
+let energy=1,elapsed=0,spawnT=0,shake=0,pVis=0,deathPause=0;
+let enemies=[],rings=[],sparks=[];
+
+// ============ PLAYER ============
+const pcx=()=>W/2, pcy=()=>H/2, BASE_R=24;
+const pr=()=>BASE_R*(0.5+0.5*energy);
+
+// ============ SPAWN ============
+function spawn(){
+  const a=rng(0,TAU),d=Math.max(W,H)*0.6;
+  const baseSpd=clp(0.5+elapsed/160,0.4,3.5);
+  enemies.push({
+    x:pcx()+Math.cos(a)*d, y:pcy()+Math.sin(a)*d,
+    ix:0,iy:0,
+    spd:rng(baseSpd*0.75,baseSpd*1.25),
+    r:rng(3.5,5.5), pushes:0
+  });
+}
+
+// ============ PULSE ============
+function pulse(){
+  if(energy<0.1||state!==PLAY)return;
+  energy=Math.max(0,energy-0.16);
+  pVis=1;
+  const cx=pcx(),cy=pcy(),R=175;
+  rings.push({x:cx,y:cy,r:pr(),max:R+50,a:1});
+  for(const e of enemies){
+    const d=dst(cx,cy,e.x,e.y);
+    if(d<R&&d>1){
+      const str=(1-d/R)*11;
+      const ang=Math.atan2(e.y-cy,e.x-cx);
+      e.ix+=Math.cos(ang)*str;
+      e.iy+=Math.sin(ang)*str;
+      e.pushes++;
+      e.spd=clp(e.spd+0.1,0.4,4.5);
+      e.r=Math.min(e.r+0.2,10);
+      for(let i=0;i<3;i++){
+        sparks.push({
+          x:e.x,y:e.y,
+          vx:Math.cos(ang+rng(-0.5,0.5))*rng(1.5,4.5),
+          vy:Math.sin(ang+rng(-0.5,0.5))*rng(1.5,4.5),
+          l:1,h:rng(170,195)
+        });
+      }
+    }
+  }
+}
+
+// ============ GAME FLOW ============
+function startGame(){
+  state=PLAY;score=0;energy=1;elapsed=0;spawnT=0;
+  shake=0;pVis=0;deathPause=0;
+  enemies=[];rings=[];sparks=[];
+}
+
+function die(){
+  state=DEAD;shake=22;deathPause=0.5;
+  if(score>best){best=score;localStorage.setItem('pulse_best',best)}
+  for(let i=0;i<35;i++){
+    const a=rng(0,TAU);
+    sparks.push({x:pcx(),y:pcy(),vx:Math.cos(a)*rng(1,9),vy:Math.sin(a)*rng(1,9),l:1,h:rng(170,200)});
+  }
+  for(let i=0;i<12;i++){
+    const a=rng(0,TAU);
+    sparks.push({x:pcx(),y:pcy(),vx:Math.cos(a)*rng(1,5),vy:Math.sin(a)*rng(1,5),l:1,h:rng(0,15)});
+  }
+}
+
+// ============ INPUT ============
+function tap(){
+  if(state===MENU)startGame();
+  else if(state===PLAY)pulse();
+  else if(state===DEAD&&deathPause<=0)state=MENU;
+}
+C.addEventListener('touchstart',e=>{e.preventDefault();tap()},{passive:false});
+C.addEventListener('mousedown',tap);
+
+// ============ UPDATE ============
+function update(dt){
+  if(state===DEAD){deathPause=Math.max(0,deathPause-dt)}
+  if(state!==PLAY)return;
+
+  elapsed+=dt;
+  score=elapsed|0;
+
+  // Spawning
+  const interval=Math.max(0.3,1.6-elapsed/85);
+  spawnT+=dt;
+  if(spawnT>=interval){
+    spawn();
+    if(elapsed>30&&Math.random()<0.3)spawn();
+    if(elapsed>65&&Math.random()<0.25)spawn();
+    spawnT=0;
+  }
+
+  // Energy regen
+  let reg=0.05;
+  const cx=pcx(),cy=pcy(),dzone=pr()*4;
+  for(const e of enemies){
+    if(dst(cx,cy,e.x,e.y)<dzone)reg+=0.085;
+  }
+  energy=clp(energy+reg*dt,0,1);
+
+  // Enemies
+  const killD=Math.max(W,H)*0.85;
+  for(let i=enemies.length-1;i>=0;i--){
+    const e=enemies[i];
+    const ang=Math.atan2(cy-e.y,cx-e.x);
+    const bx=Math.cos(ang)*e.spd;
+    const by=Math.sin(ang)*e.spd;
+    e.ix*=pw(0.965,dt*60);
+    e.iy*=pw(0.965,dt*60);
+    e.x+=(bx+e.ix)*dt*60;
+    e.y+=(by+e.iy)*dt*60;
+
+    if(dst(cx,cy,e.x,e.y)>killD){enemies.splice(i,1);continue}
+    if(dst(cx,cy,e.x,e.y)<pr()+e.r){die();return}
+  }
+}
+
+// ============ DRAW ============
+function draw(){
+  // Background
+  X.fillStyle='#080810';
+  X.fillRect(0,0,W,H);
+
+  // Stars
+  for(const s of stars){
+    X.fillStyle=`rgba(255,255,255,${s.b})`;
+    X.fillRect(s.x*W,s.y*H,s.s,s.s);
+  }
+
+  X.save();
+  if(shake>0.5)X.translate(rng(-shake,shake),rng(-shake,shake));
+
+  const cx=pcx(),cy=pcy();
+
+  if(state===PLAY||state===DEAD){
+    // Danger zone glow
+    if(state===PLAY){
+      const g=X.createRadialGradient(cx,cy,pr(),cx,cy,pr()*4);
+      g.addColorStop(0,'rgba(0,255,242,0.035)');
+      g.addColorStop(1,'rgba(0,255,242,0)');
+      X.fillStyle=g;
+      X.beginPath();X.arc(cx,cy,pr()*4,0,TAU);X.fill();
+    }
+
+    // Sparks
+    for(const s of sparks){
+      X.globalAlpha=clp(s.l,0,1)*0.8;
+      X.fillStyle=`hsl(${s.h},100%,70%)`;
+      X.beginPath();X.arc(s.x,s.y,1.2+s.l,0,TAU);X.fill();
+    }
+    X.globalAlpha=1;
+
+    // Enemy glow
+    for(const e of enemies){
+      const a=clp(0.12+e.pushes*0.03,0.12,0.35);
+      X.fillStyle=`rgba(255,50,60,${a})`;
+      X.beginPath();X.arc(e.x,e.y,e.r*2.8,0,TAU);X.fill();
+    }
+
+    // Enemy cores
+    for(const e of enemies){
+      const l=clp(50+e.pushes*6,50,75);
+      X.fillStyle=`hsl(${clp(4-e.pushes,0,6)},100%,${l}%)`;
+      X.beginPath();X.arc(e.x,e.y,e.r,0,TAU);X.fill();
+    }
+
+    // Pulse rings
+    for(const r of rings){
+      X.strokeStyle=`rgba(0,255,242,${clp(r.a,0,1)*0.7})`;
+      X.lineWidth=1.5+r.a*2.5;
+      X.beginPath();X.arc(r.x,r.y,r.r,0,TAU);X.stroke();
+    }
+
+    // Player
+    if(state===PLAY){
+      const r=pr()+pVis*12;
+
+      // Glow
+      const g=X.createRadialGradient(cx,cy,r*0.3,cx,cy,r*2.2);
+      g.addColorStop(0,`rgba(0,255,242,${0.08+energy*0.1})`);
+      g.addColorStop(1,'rgba(0,255,242,0)');
+      X.fillStyle=g;
+      X.beginPath();X.arc(cx,cy,r*2.2,0,TAU);X.fill();
+
+      // Energy arc
+      X.strokeStyle=`rgba(0,255,242,${0.3+energy*0.35})`;
+      X.lineWidth=2;
+      X.beginPath();
+      X.arc(cx,cy,r+7,-Math.PI/2,-Math.PI/2+TAU*energy);
+      X.stroke();
+
+      // Core
+      X.fillStyle=`hsl(177,100%,${62+energy*30}%)`;
+      X.beginPath();X.arc(cx,cy,r,0,TAU);X.fill();
+
+      // Highlight
+      X.fillStyle=`rgba(255,255,255,${0.15+energy*0.25})`;
+      X.beginPath();X.arc(cx-r*0.22,cy-r*0.22,r*0.22,0,TAU);X.fill();
+    }
+
+    // Score HUD
+    if(state===PLAY){
+      X.textAlign='center';
+      X.fillStyle='rgba(255,255,255,0.6)';
+      X.font='bold 22px monospace';
+      X.fillText(score+'s',W/2,42);
+      if(best>0){
+        X.fillStyle='rgba(255,255,255,0.15)';
+        X.font='12px monospace';
+        X.fillText('best '+best+'s',W/2,60);
+      }
+    }
+
+    // Death overlay
+    if(state===DEAD&&deathPause<=0){
+      X.fillStyle='rgba(8,8,16,0.6)';
+      X.fillRect(0,0,W,H);
+
+      X.textAlign='center';
+      X.fillStyle='#ff3344';
+      X.font='bold 44px monospace';
+      X.fillText(score+'s',cx,cy-15);
+
+      if(score>=best&&score>0){
+        X.fillStyle='#00fff2';
+        X.font='bold 14px monospace';
+        X.fillText('NEW BEST',cx,cy+16);
+      }
+
+      X.fillStyle='rgba(255,255,255,0.3)';
+      X.font='14px monospace';
+      X.fillText('tap to continue',cx,cy+55);
+    }
+  }
+
+  // Menu
+  if(state===MENU){
+    const t=performance.now()/1000;
+
+    X.fillStyle=`rgba(0,255,242,${0.06+Math.sin(t*2)*0.03})`;
+    X.beginPath();X.arc(cx,cy,40+Math.sin(t)*6,0,TAU);X.fill();
+
+    X.textAlign='center';
+    X.fillStyle='#00fff2';
+    X.font='bold 50px monospace';
+    X.fillText('PULSE',cx,cy-50);
+
+    X.fillStyle='rgba(255,255,255,0.4)';
+    X.font='14px monospace';
+    ['tap to emit shockwaves','enemies nearby recharge you','they come back angrier'].forEach((l,i)=>X.fillText(l,cx,cy+15+i*22));
+
+    X.fillStyle=`rgba(0,255,242,${0.3+Math.sin(t*3)*0.2})`;
+    X.font='bold 17px monospace';
+    X.fillText('TAP TO START',cx,cy+105);
+
+    if(best>0){
+      X.fillStyle='rgba(255,255,255,0.2)';
+      X.font='12px monospace';
+      X.fillText('best: '+best+'s',cx,cy+132);
+    }
+  }
+
+  X.restore();
+}
+
+// ============ LOOP ============
+let prev=performance.now();
+(function frame(now){
+  const dt=Math.min((now-prev)/1000,0.05);
+  prev=now;
+
+  update(dt);
+
+  // Animate rings
+  for(let i=rings.length-1;i>=0;i--){
+    const r=rings[i];
+    r.r+=dt*480;
+    r.a=1-(r.r-pr())/(r.max-pr());
+    if(r.a<=0)rings.splice(i,1);
+  }
+
+  // Animate sparks
+  for(let i=sparks.length-1;i>=0;i--){
+    const s=sparks[i];
+    s.x+=s.vx*dt*60; s.y+=s.vy*dt*60;
+    s.vx*=pw(0.93,dt*60); s.vy*=pw(0.93,dt*60);
+    s.l-=dt*1.5;
+    if(s.l<=0)sparks.splice(i,1);
+  }
+
+  pVis*=pw(0.88,dt*60);
+  shake*=pw(0.91,dt*60);
+
+  draw();
+  requestAnimationFrame(frame);
+})(performance.now());
+</script>
+</body>
+</html>
